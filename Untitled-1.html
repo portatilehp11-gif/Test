@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Gestione Volontari - Protezione Civile (demo)</title>
+  <style>
+    :root{font-family:Inter, system-ui, Arial; color:#111}
+    body{max-width:1100px;margin:24px auto;padding:16px;}
+    header{display:flex;align-items:center;justify-content:space-between}
+    h1{font-size:1.4rem;margin:0}
+    nav{margin-top:16px;display:flex;gap:8px;flex-wrap:wrap}
+    button.tab{padding:8px 12px;border-radius:8px;border:1px solid #ddd;background:#f7f7f7;cursor:pointer}
+    button.tab.active{background:#0b5cff;color:#fff;border-color:#0b5cff}
+    section{margin-top:18px}
+    .grid{display:grid;grid-template-columns:1fr 360px;gap:16px}
+    .card{border:1px solid #e6e6e6;border-radius:10px;padding:12px;background:#fff}
+    .list{max-height:520px;overflow:auto}
+    .row{display:flex;align-items:center;justify-content:space-between;padding:8px;border-bottom:1px solid #f0f0f0}
+    .muted{color:#666;font-size:0.9rem}
+    label{display:block;margin-top:8px;font-weight:600}
+    input, select, textarea{width:100%;padding:8px;margin-top:6px;border-radius:6px;border:1px solid #ddd}
+    .btn{padding:8px 10px;border-radius:8px;border:0;background:#0b5cff;color:#fff;cursor:pointer}
+    .btn.grey{background:#6c6c6c}
+    small{color:#666}
+    table{width:100%;border-collapse:collapse}
+    th,td{padding:8px;border-bottom:1px solid #eee;text-align:left}
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <header>
+    <h1>Gestione Volontari - Protezione Civile</h1>
+    <div class="muted">Demo - usa Supabase (inserisci URL e ANON KEY nel codice)</div>
+  </header>
+
+  <nav id="tabs">
+    <button class="tab active" data-tab="volontari">Volontari</button>
+    <button class="tab" data-tab="mezzi">Mezzi</button>
+    <button class="tab" data-tab="emergenze">Emergenze</button>
+    <button class="tab" data-tab="archivio">Archivio</button>
+  </nav>
+
+  <section id="content">
+    <!-- Contenuti renderizzati via JS -->
+  </section>
+
+<script>
+/* ==================== CONFIGURAZIONE ==================== */
+const SUPABASE_URL = "https://ymgfdtfbuiaihmplehct.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InltZ2ZkdGZidWlhaWhtcGxlaGN0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjM3NjY5ODQsImV4cCI6MjA3OTM0Mjk4NH0.XWR3YcZPCRn_wviB2tMW2SiFqah9f8M2w6U5WPhJBOM";
+/* ======================================================= */
+
+const supabase = supabaseJs.createClient ? supabaseJs.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const content = document.getElementById('content');
+const tabs = document.querySelectorAll('.tab');
+
+tabs.forEach(t => t.addEventListener('click', () => {
+  tabs.forEach(x=>x.classList.remove('active'));
+  t.classList.add('active');
+  router(t.dataset.tab);
+}));
+
+// Router semplice
+function router(tab) {
+  if(tab === 'volontari') return renderVolontari();
+  if(tab === 'mezzi') return renderMezzi();
+  if(tab === 'emergenze') return renderEmergenze();
+  if(tab === 'archivio') return renderArchivio();
+  renderVolontari();
+}
+
+// ------------------- UTILS -------------------
+function el(html){ const d=document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
+function fmtDate(ts){ if(!ts) return ''; return new Date(ts).toLocaleString(); }
+
+// ------------------- VOLONTARI -------------------
+async function renderVolontari(){
+  content.innerHTML = `
+    <div class="grid">
+      <div class="card">
+        <h3>Elenco Volontari</h3>
+        <div id="volList" class="list"></div>
+      </div>
+
+      <div class="card">
+        <h3>Aggiungi / Modifica Volontario</h3>
+        <div>
+          <label>Nome</label><input id="v_nome"/>
+          <label>Cognome</label><input id="v_cognome"/>
+          <label>Telefono</label><input id="v_tel"/>
+          <label>Email</label><input id="v_email"/>
+          <label>Ruolo</label><input id="v_ruolo" placeholder="es. caposquadra, autista"/>
+          <label>Note</label><textarea id="v_note"></textarea>
+          <div style="margin-top:10px">
+            <button id="saveVol" class="btn">Salva</button>
+            <button id="clearVol" class="btn grey">Nuovo</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.getElementById('saveVol').onclick = saveVolunteer;
+  document.getElementById('clearVol').onclick = () => {
+    ['v_nome','v_cognome','v_tel','v_email','v_ruolo','v_note'].forEach(id=>document.getElementById(id).value='');
+    document.getElementById('saveVol').dataset.editId = '';
+  };
+  await loadVolontari();
+}
+
+async function loadVolontari(){
+  const list = document.getElementById('volList');
+  list.innerHTML = 'Caricamento...';
+  const { data, error } = await supabase.from('volunteers').select('*').order('created_at',{ascending:false});
+  if(error){ list.innerHTML = 'Errore caricamento'; console.error(error); return; }
+  if(!data.length){ list.innerHTML = '<div class="muted">Nessun volontario</div>'; return; }
+
+  list.innerHTML = '';
+  data.forEach(v => {
+    const row = el(`<div class="row">
+      <div>
+        <div><strong>${v.nome} ${v.cognome}</strong> <small class="muted">(${v.ruolo||'—'})</small></div>
+        <div class="muted">${v.telefono || ''} ${v.email ? '· ' + v.email : ''}</div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <div>
+          <label style="font-size:0.9rem">Disponibile</label>
+          <input type="checkbox" ${v.disponibile ? 'checked' : ''} data-id="${v.id}" class="toggleDisp"/>
+        </div>
+        <div>
+          <button class="btn" data-edit="${v.id}">Modifica</button>
+          <button class="btn grey" data-del="${v.id}">Elimina</button>
+        </div>
+      </div>
+    </div>`);
+    list.appendChild(row);
+  });
+
+  // listeners
+  document.querySelectorAll('.toggleDisp').forEach(cb=>{
+    cb.addEventListener('change', async (e)=>{
+      const id = e.target.dataset.id;
+      const value = e.target.checked;
+      await supabase.from('volunteers').update({ disponibile: value }).eq('id', id);
+    });
+  });
+  document.querySelectorAll('button[data-edit]').forEach(btn=>{
+    btn.addEventListener('click', async (e)=>{
+      const id = btn.dataset.edit;
+      const { data } = await supabase.from('volunteers').select('*').eq('id', id).single();
+      if(!data) return alert('Volontario non trovato');
+      document.getElementById('v_nome').value = data.nome;
+      document.getElementById('v_cognome').value = data.cognome;
+      document.getElementById('v_tel').value = data.telefono || '';
+      document.getElementById('v_email').value = data.email || '';
+      document.getElementById('v_ruolo').value = data.ruolo || '';
+      document.getElementById('v_note').value = data.note || '';
+      document.getElementById('saveVol').dataset.editId = id;
+    });
+  });
+  document.querySelectorAll('button[data-del]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      if(!confirm('Eliminare questo volontario?')) return;
+      await supabase.from('volunteers').delete().eq('id', btn.dataset.del);
+      loadVolontari();
+    });
+  });
+
+  // save listener (set above)
+  document.getElementById('saveVol').onclick = async (e) => {
+    const editId = e.target.dataset.editId;
+    await saveVolunteer();
+  };
+}
+
+async function saveVolunteer(){
+  const nome = document.getElementById('v_nome').value.trim();
+  const cognome = document.getElementById('v_cognome').value.trim();
+  if(!nome || !cognome) return alert('Inserisci nome e cognome');
+  const telefono = document.getElementById('v_tel').value.trim();
+  const email = document.getElementById('v_email').value.trim();
+  const ruolo = document.getElementById('v_ruolo').value.trim();
+  const note = document.getElementById('v_note').value.trim();
+  const btn = document.getElementById('saveVol');
+  const editId = btn.dataset.editId;
+
+  if(editId){
+    await supabase.from('volunteers').update({ nome, cognome, telefono, email, ruolo, note }).eq('id', editId);
+    btn.dataset.editId = '';
+  } else {
+    await supabase.from('volunteers').insert([{ nome, cognome, telefono, email, ruolo, note }]);
+  }
+  ['v_nome','v_cognome','v_tel','v_email','v_ruolo','v_note'].forEach(id=>document.getElementById(id).value='');
+  loadVolontari();
+}
+
+// ------------------- MEZZI -------------------
+async function renderMezzi(){
+  content.innerHTML = `
+    <div class="grid">
+      <div class="card">
+        <h3>Elenco Mezzi</h3>
+        <div id="vehList" class="list"></div>
+      </div>
+
+      <div class="card">
+        <h3>Aggiungi / Associa Caposquadra</h3>
+        <div>
+          <label>Codice Mezzo</label><input id="m_codice"/>
+          <label>Tipo</label><input id="m_tipo"/>
+          <label>Posti</label><input id="m_posti" type="number" value="0"/>
+          <label>Stato</label><select id="m_stato"><option>pronto</option><option>in uso</option><option>guasto</option></select>
+          <label>Note</label><textarea id="m_note"></textarea>
+
+          <div style="margin-top:12px"><button id="saveVeh" class="btn">Salva Mezzo</button></div>
+
+          <hr/>
+
+          <h4>Associa Caposquadra a Mezzo</h4>
+          <label>Seleziona Mezzo</label><select id="sel_mezzo"></select>
+          <label>Seleziona Volontario (caposquadra)</label><select id="sel_vol_leader"></select>
+          <label>Note (assegnazione)</label><input id="assign_note" />
+          <div style="margin-top:8px"><button id="assignLeader" class="btn">Assegna</button></div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.getElementById('saveVeh').onclick = saveVehicle;
+  document.getElementById('assignLeader').onclick = assignLeader;
+  await loadVehicles();
+  await loadVoluntariSelectsForVehicles();
+}
+
+async function loadVehicles(){
+  const list = document.getElementById('vehList');
+  list.innerHTML = 'Caricamento...';
+  const { data, error } = await supabase.from('vehicles').select('*').order('created_at',{ascending:false});
+  if(error){ list.innerHTML = 'Errore'; console.error(error); return; }
+  if(!data.length){ list.innerHTML = '<div class="muted">Nessun mezzo</div>'; return; }
+  list.innerHTML = '';
+  for(const v of data){
+    const leaders = await supabase.from('vehicle_leaders').select('volunteer_id, assigned_at, note, volunteers(nome,cognome)').eq('vehicle_id', v.id).order('assigned_at',{ascending:false});
+    const leaderHtml = (leaders.data && leaders.data.length) ? leaders.data.map(l => `${l.volunteers ? l.volunteers.nome + ' ' + l.volunteers.cognome : '—'} (${fmtDate(l.assigned_at)})`).join('<br/>') : '<small class="muted">nessun leader</small>';
+    const row = el(`<div class="row">
+      <div>
+        <div><strong>${v.codice}</strong> <small class="muted">(${v.tipo || '—'})</small></div>
+        <div class="muted">${v.posti} posti · Stato: ${v.stato}</div>
+        <div style="margin-top:6px">${leaderHtml}</div>
+      </div>
+      <div>
+        <button class="btn" data-edit="${v.id}">Modifica</button>
+        <button class="btn grey" data-del="${v.id}">Elimina</button>
+      </div>
+    </div>`);
+    list.appendChild(row);
+  }
+  document.querySelectorAll('button[data-edit]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      const id = btn.dataset.edit;
+      const { data } = await supabase.from('vehicles').select('*').eq('id', id).single();
+      if(!data) return alert('Mezzo non trovato');
+      document.getElementById('m_codice').value = data.codice;
+      document.getElementById('m_tipo').value = data.tipo || '';
+      document.getElementById('m_posti').value = data.posti || 0;
+      document.getElementById('m_stato').value = data.stato || 'pronto';
+      document.getElementById('m_note').value = data.note || '';
+      document.getElementById('saveVeh').dataset.editId = id;
+    });
+  });
+  document.querySelectorAll('button[data-del]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{ if(!confirm('Eliminare mezzo?')) return; await supabase.from('vehicles').delete().eq('id', btn.dataset.del); loadVehicles(); });
+  });
+}
+
+async function saveVehicle(){
+  const codice = document.getElementById('m_codice').value.trim();
+  if(!codice) return alert('Inserisci codice mezzo');
+  const tipo = document.getElementById('m_tipo').value.trim();
+  const posti = parseInt(document.getElementById('m_posti').value || '0', 10);
+  const stato = document.getElementById('m_stato').value;
+  const note = document.getElementById('m_note').value;
+  const btn = document.getElementById('saveVeh');
+  const editId = btn.dataset.editId;
+  if(editId) {
+    await supabase.from('vehicles').update({ codice, tipo, posti, stato, note }).eq('id', editId);
+    btn.dataset.editId = '';
+  } else {
+    await supabase.from('vehicles').insert([{ codice, tipo, posti, stato, note }]);
+  }
+  ['m_codice','m_tipo','m_posti','m_stato','m_note'].forEach(id=>document.getElementById(id).value='');
+  loadVehicles();
+  loadVoluntariSelectsForVehicles();
+}
+
+async function loadVoluntariSelectsForVehicles(){
+  const sel_mezzo = document.getElementById('sel_mezzo');
+  const sel_vol = document.getElementById('sel_vol_leader');
+  if(!sel_mezzo || !sel_vol) return;
+  const { data:mv } = await supabase.from('vehicles').select('*').order('created_at',{ascending:false});
+  const { data:vv } = await supabase.from('volunteers').select('*').order('nome',{ascending:true});
+  sel_mezzo.innerHTML = '<option value="">-- seleziona --</option>';
+  (mv||[]).forEach(m=> sel_mezzo.innerHTML += `<option value="${m.id}">${m.codice} · ${m.tipo || ''}</option>`);
+  sel_vol.innerHTML = '<option value="">-- seleziona --</option>';
+  (vv||[]).forEach(v=> sel_vol.innerHTML += `<option value="${v.id}">${v.nome} ${v.cognome} ${v.ruolo ? '· '+v.ruolo : ''}</option>`);
+}
+
+async function assignLeader(){
+  const mezzo = document.getElementById('sel_mezzo').value;
+  const vol = document.getElementById('sel_vol_leader').value;
+  const note = document.getElementById('assign_note').value;
+  if(!mezzo || !vol) return alert('Seleziona mezzo e volontario');
+  await supabase.from('vehicle_leaders').insert([{ vehicle_id: mezzo, volunteer_id: vol, note }]);
+  document.getElementById('assign_note').value = '';
+  loadVehicles();
+}
+
+// ------------------- EMERGENZE -------------------
+async function renderEmergenze(){
+  content.innerHTML = `
+    <div class="grid">
+      <div class="card">
+        <h3>Emergenze aperte</h3>
+        <div style="margin-bottom:8px">
+          <button id="refreshEmer" class="btn">Aggiorna</button>
+          <button id="newEmer" class="btn grey">Nuova Emergenza</button>
+        </div>
+        <div id="emerList" class="list"></div>
+      </div>
+
+      <div class="card" id="emerDetailCard">
+        <h3>Dettaglio / Crea emergenza</h3>
+        <div>
+          <label>Titolo</label><input id="e_titolo"/>
+          <label>Luogo</label><input id="e_luogo"/>
+          <label>Descrizione</label><textarea id="e_descr"></textarea>
+          <label>Gravità (1-5)</label><input id="e_grav" type="number" min="1" max="5" value="1"/>
+          <label>Assegna volontario (facoltativo)</label><select id="e_assign_vol"><option value="">-- nessuno --</option></select>
+          <label>Assegna mezzo (facoltativo)</label><select id="e_assign_veh"><option value="">-- nessuno --</option></select>
+          <div style="margin-top:10px">
+            <button id="saveEmer" class="btn">Salva / Aggiorna</button>
+            <button id="acceptEmer" class="btn grey">Accetta Emergenza (registra in Archivio)</button>
+            <button id="closeEmer" class="btn grey">Chiudi</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.getElementById('refreshEmer').onclick = loadEmergencies;
+  document.getElementById('newEmer').onclick = () => {
+    ['e_titolo','e_luogo','e_descr','e_grav','e_assign_vol','e_assign_veh'].forEach(id=>document.getElementById(id).value='');
+    document.getElementById('saveEmer').dataset.editId = '';
+  };
+  document.getElementById('saveEmer').onclick = saveEmergency;
+  document.getElementById('acceptEmer').onclick = acceptEmergency;
+  document.getElementById('closeEmer').onclick = closeEmergency;
+  await loadEmerSelects();
+  await loadEmergencies();
+}
+
+async function loadEmerSelects(){
+  const volSel = document.getElementById('e_assign_vol');
+  const vehSel = document.getElementById('e_assign_veh');
+  const { data:vv } = await supabase.from('volunteers').select('*').order('nome',{ascending:true});
+  const { data:mv } = await supabase.from('vehicles').select('*').order('codice',{ascending:true});
+  volSel.innerHTML = '<option value="">-- nessuno --</option>';
+  (vv||[]).forEach(v => volSel.innerHTML += `<option value="${v.id}">${v.nome} ${v.cognome} ${v.disponibile ? '· DISP' : '· NON DISP'}</option>`);
+  vehSel.innerHTML = '<option value="">-- nessuno --</option>';
+  (mv||[]).forEach(m => vehSel.innerHTML += `<option value="${m.id}">${m.codice} ${m.tipo ? '· '+m.tipo : ''} (${m.stato})</option>`);
+}
+
+async function loadEmergencies(){
+  const list = document.getElementById('emerList');
+  list.innerHTML = 'Caricamento...';
+  const { data, error } = await supabase.from('emergencies').select('*, volunteers:assigned_volunteer_id(nome,cognome), vehicles:assigned_vehicle_id(codice,tipo)').order('created_at',{ascending:false});
+  if(error){ list.innerHTML = 'Errore'; console.error(error); return; }
+  if(!data.length){ list.innerHTML = '<div class="muted">Nessuna emergenza</div>'; return; }
+
+  list.innerHTML = '';
+  data.forEach(e => {
+    const assigned = e.assigned_volunteer_id ? `${e.volunteers ? e.volunteers.nome + ' ' + e.volunteers.cognome : '—'}` : '—';
+    const vehicle = e.assigned_vehicle_id ? `${e.vehicles ? e.vehicles.codice : '—'}` : '—';
+    const row = el(`<div class="row">
+      <div>
+        <div><strong>${e.titolo}</strong> <small class="muted">· ${e.luogo || '—'}</small></div>
+        <div class="muted">Gravità: ${e.gravita} · Stato: ${e.stato} · Assegnato: ${assigned} / ${vehicle}</div>
+      </div>
+      <div>
+        <button class="btn" data-edit="${e.id}">Apri</button>
+        <button class="btn grey" data-del="${e.id}">Elimina</button>
+      </div>
+    </div>`);
+    list.appendChild(row);
+  });
+
+  // listeners
+  document.querySelectorAll('button[data-edit]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      const id = btn.dataset.edit;
+      const { data } = await supabase.from('emergencies').select('*').eq('id', id).single();
+      if(!data) return alert('Emergenza non trovata');
+      document.getElementById('e_titolo').value = data.titolo;
+      document.getElementById('e_luogo').value = data.luogo || '';
+      document.getElementById('e_descr').value = data.descrizione || '';
+      document.getElementById('e_grav').value = data.gravita || 1;
+      document.getElementById('e_assign_vol').value = data.assigned_volunteer_id || '';
+      document.getElementById('e_assign_veh').value = data.assigned_vehicle_id || '';
+      document.getElementById('saveEmer').dataset.editId = id;
+    });
+  });
+  document.querySelectorAll('button[data-del]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{ if(!confirm('Eliminare emergenza?')) return; await supabase.from('emergencies').delete().eq('id', btn.dataset.del); loadEmergencies(); });
+  });
+}
+
+async function saveEmergency(){
+  const titolo = document.getElementById('e_titolo').value.trim();
+  if(!titolo) return alert('Inserisci titolo emergenza');
+  const luogo = document.getElementById('e_luogo').value.trim();
+  const descr = document.getElementById('e_descr').value.trim();
+  const grav = parseInt(document.getElementById('e_grav').value || '1', 10);
+  const vol = document.getElementById('e_assign_vol').value || null;
+  const veh = document.getElementById('e_assign_veh').value || null;
+  const btn = document.getElementById('saveEmer');
+  const editId = btn.dataset.editId;
+  if(editId){
+    await supabase.from('emergencies').update({ titolo, luogo, descrizione: descr, gravita: grav, assigned_volunteer_id: vol, assigned_vehicle_id: veh, stato: vol || veh ? 'assegnata' : 'aperta' }).eq('id', editId);
+    btn.dataset.editId = '';
+  } else {
+    const stato = vol || veh ? 'assegnata' : 'aperta';
+    await supabase.from('emergencies').insert([{ titolo, luogo, descrizione: descr, gravita: grav, assigned_volunteer_id: vol, assigned_vehicle_id: veh, stato }]);
+  }
+  loadEmergencies();
+}
+
+async function acceptEmergency(){
+  const editId = document.getElementById('saveEmer').dataset.editId;
+  if(!editId) return alert('Apri un\'emergenza prima di accettarla (clicca "Apri" nella lista).');
+  const vol = document.getElementById('e_assign_vol').value || null;
+  const veh = document.getElementById('e_assign_veh').value || null;
+  // aggiorna emergenza
+  await supabase.from('emergencies').update({ stato: 'assegnata', assigned_volunteer_id: vol, assigned_vehicle_id: veh }).eq('id', editId);
+  // registra in archivio (azione "accettata")
+  await supabase.from('archive').insert([{
+    emergency_id: editId,
+    action_type: 'accettata',
+    volunteer_id: vol,
+    vehicle_id: veh,
+    details: `Emergenza accettata da volontario ${vol || '—'} con mezzo ${veh || '—'}`
+  }]);
+  alert('Emergenza accettata e registrata in archivio.');
+  loadEmergencies();
+}
+
+async function closeEmergency(){
+  const editId = document.getElementById('saveEmer').dataset.editId;
+  if(!editId) return alert('Apri un\'emergenza prima di chiuderla.');
+  await supabase.from('emergencies').update({ stato: 'chiusa' }).eq('id', editId);
+  await supabase.from('archive').insert([{
+    emergency_id: editId,
+    action_type: 'chiusa',
+    details: 'Emergenza chiusa'
+  }]);
+  alert('Emergenza chiusa e registrata.');
+  loadEmergencies();
+}
+
+// ------------------- ARCHIVIO -------------------
+async function renderArchivio(){
+  content.innerHTML = `
+    <div class="card">
+      <h3>Archivio Azioni</h3>
+      <div style="margin-bottom:8px">
+        <button id="refreshArch" class="btn">Aggiorna</button>
+      </div>
+      <div id="archiveList" class="list"></div>
+    </div>
+  `;
+  document.getElementById('refreshArch').onclick = loadArchive;
+  loadArchive();
+}
+
+async function loadArchive(){
+  const list = document.getElementById('archiveList');
+  list.innerHTML = 'Caricamento...';
+  const { data, error } = await supabase.from('archive').select('*, volunteers:volunteer_id(nome,cognome), vehicles:vehicle_id(codice), emergencies:emergency_id(titolo,luogo)').order('ts',{ascending:false}).limit(500);
+  if(error){ list.innerHTML = 'Errore'; console.error(error); return; }
+  if(!data.length){ list.innerHTML = '<div class="muted">Archivio vuoto</div>'; return; }
+  const table = el('<table><thead><tr><th>Data</th><th>Emergenza</th><th>Azione</th><th>Volontario</th><th>Mezzo</th><th>Dettagli</th></tr></thead><tbody></tbody></table>');
+  data.forEach(row => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${fmtDate(row.ts)}</td>
+                    <td>${row.emergencies ? row.emergencies.titolo + (row.emergencies.luogo ? ' · '+row.emergencies.luogo : '') : ('#'+row.emergency_id)}</td>
+                    <td>${row.action_type}</td>
+                    <td>${row.volunteers ? row.volunteers.nome+' '+row.volunteers.cognome : (row.volunteer_id || '—')}</td>
+                    <td>${row.vehicles ? row.vehicles.codice : (row.vehicle_id || '—')}</td>
+                    <td>${row.details || ''}</td>`;
+    table.querySelector('tbody').appendChild(tr);
+  });
+  list.innerHTML = '';
+  list.appendChild(table);
+}
+
+// init
+router('volontari');
+</script>
+</body>
+</html>
